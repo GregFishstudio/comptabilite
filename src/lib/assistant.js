@@ -4,7 +4,7 @@ import { readDir, readFile } from '@tauri-apps/plugin-fs'
 import { open } from '@tauri-apps/plugin-dialog'
 import { state, calculs, contactDe, rapprocher, rapprochementAutomatique, comptesIdx, codesTva, documentsIdx, achatsIdx } from '../store.js'
 import { ajouterPieceOctets, analyserPiece, statutPiece, doublonsPiece, traiterPiece, controler, analyseIA } from './controle.js'
-import { demanderJSON, TYPES_PIECES } from './ia.js'
+import { demanderJSON, TYPES_PIECES, modeConfidentiel } from './ia.js'
 import { recupererFactures, chercherDansMails, lierJustificatifs } from './mail.js'
 import { debitsSansJustificatif } from './controle.js'
 import { uid, chf, today, nomContact } from './format.js'
@@ -74,6 +74,7 @@ export function raisonsDeVerifier(p) {
   const x = p.extraction
   if (!x) return ['non lue']
   const r = []
+  if (x.aRelire) r.push('lu par l\'IA locale : vérifie le compte et les montants')
   if (x.confiance !== 'haute') r.push(`lecture ${x.confiance}`)
   if (x.remarques) r.push(x.remarques)
   if (x.action === 'comptabiliser_achat') {
@@ -145,9 +146,10 @@ export async function proposerRapprochements(progression = () => {}) {
   const regles = state.regles.map((r) => `« ${r.texte} » → ${r.compte}${r.codeTva ? ' ' + r.codeTva : ''}`).join('\n') || 'aucune'
 
   const res = []
-  for (let i = 0; i < aTraiter.length; i += 60) {
-    const lot = aTraiter.slice(i, i + 60)
-    progression(`Relations bancaires : ${Math.min(i + 60, aTraiter.length)} / ${aTraiter.length} mouvements`)
+  const taille = modeConfidentiel() ? 15 : 60 // lots plus petits pour l'IA locale
+  for (let i = 0; i < aTraiter.length; i += taille) {
+    const lot = aTraiter.slice(i, i + taille)
+    progression(`Relations bancaires : ${Math.min(i + taille, aTraiter.length)} / ${aTraiter.length} mouvements`)
     const refsT = lot.map((t, j) => [`T${j + 1}`, t])
     const texte = `MOUVEMENTS À RELIER :
 ${refsT.map(([r, t]) => `${r} | ${t.date} | ${chf(t.montant)} | ${[t.contrepartie, t.libelle, t.reference].filter(Boolean).join(' · ')}`).join('\n')}

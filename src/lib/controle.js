@@ -5,7 +5,8 @@ import { state, calculs, contactDe, creerContact, creerAchat, enregistrerAchat, 
 import { normaliserIban } from './qrbill.js'
 import { journal, mouvements, compteResultat, bilan, soldeCompte, periodesTva, decompteTva } from './compta.js'
 import { calculsFiches } from './personnel.js'
-import { demanderJSON, blocPiece, TYPES_PIECES } from './ia.js'
+import { demanderJSON, blocPiece, TYPES_PIECES, modeConfidentiel, texteLocal, montantsDuTexte, montantPresent } from './ia.js'
+import { memoireIA } from './memoire.js'
 import { uid, r2, today, addDays, chf, dateCH, nomContact } from './format.js'
 
 const base = { baseDir: BaseDirectory.AppLocalData }
@@ -132,19 +133,53 @@ ${comptes}
 - confiance « haute » seulement si montant, date et émetteur sont clairement lisibles.`
 }
 
+// « base » doit être TTC. Si le montant de TVA prouve qu'elle a été lue hors TVA, on la corrige.
+export function corrigerBasesTva(tva) {
+  return (tva || []).map((t) => {
+    const ht = Math.abs(t.base * t.taux / 100 - t.montant), ttc = Math.abs(t.base * t.taux / (100 + t.taux) - t.montant)
+    return t.montant > 0 && ht <= 0.03 && ht < ttc ? { ...t, base: r2(t.base + t.montant) } : t
+  })
+}
+
+/** Compte utilisé la dernière fois pour ce fournisseur (nom identique), ou ''. */
+export function compteHabituel(fournisseur) {
+  const n = normNom(fournisseur)
+  const ids = new Set(state.contacts.filter((c) => n && normNom(nomContact(c)) === n).map((c) => c.id))
+  const a = state.achats.filter((x) => x.statut === 'enregistre' && ids.has(x.contactId) && x.lignes.length).sort((x, y) => (x.date < y.date ? 1 : -1))[0]
+  return comptesIdx.value.has(a?.lignes[0].compte) ? a.lignes[0].compte : ''
+}
+
+// IA locale : un montant absent du texte du document a été inventé ou mal lu → à vérifier, jamais traité seul.
+export function verifierMontants(x, texte) {
+  const m = montantsDuTexte(texte)
+  const faux = [x.montantTTC, ...(x.tva || []).map((t) => t.montant), ...(x.releve?.mouvements || []).map((t) => t.montant), x.releve?.soldeFinal].filter((n) => !montantPresent(m, n))
+  if (!faux.length) return
+  x.confiance = 'basse'
+  x.remarques = [x.remarques, `montant introuvable dans le document : ${faux.slice(0, 5).map(chf).join(', ')}`].filter(Boolean).join(' ; ')
+}
+
 export async function analyserPiece(p) {
   p.erreur = ''
   try {
-    const octets = await lirePiece(p)
+    const bloc = blocPiece(await lirePiece(p), p.mime)
+    if (modeConfidentiel()) bloc.texte = await texteLocal(bloc)
     const resultat = await demanderJSON({
       systeme: consignesPieces(),
-      contenu: [blocPiece(octets, p.mime), { type: 'text', text: `Fichier : ${p.nom}. Lis ce document.` }],
+      contenu: [bloc, { type: 'text', text: `Fichier : ${p.nom}. Lis ce document.` }],
       schema: SCHEMA_PIECE,
       effort: 'low',
       maxTokens: 16000,
       tache: 'lecture',
     })
     if (!comptesIdx.value.has(resultat.compte)) resultat.compte = state.parametres.comptes.achats
+    if (bloc.texte) {
+      verifierMontants(resultat, bloc.texte)
+      // L'IA locale choisit mal les comptes : fournisseur connu → son compte habituel, sinon relecture demandée
+      const habituel = resultat.action === 'comptabiliser_achat' && compteHabituel(resultat.fournisseur)
+      if (habituel) resultat.compte = habituel
+      else resultat.aRelire = true
+    }
+    resultat.tva = corrigerBasesTva(resultat.tva)
     p.extraction = resultat
     p.statut = 'analyse'
     p.analyseLe = new Date().toISOString()
@@ -396,6 +431,7 @@ export function checklistBouclement(du, au) {
 
 // ── Résumé comptable envoyé à l'IA ──────────────────
 export function resumeComptable(du, au) {
+  const court = modeConfidentiel() // mémoire plus petite de l'IA locale
   const E = state.entreprise
   const anneePrec = (iso) => `${+iso.slice(0, 4) - 1}${iso.slice(4)}`
   const mvN = mouvements(du, au), mvN1 = mouvements(anneePrec(du), anneePrec(au)), cumul = mouvements(null, au)
@@ -407,7 +443,7 @@ export function resumeComptable(du, au) {
   const r = compteResultat(du, au), b = bilan(state.parametres.exercice.debut, au)
   const grosses = journal.value.filter((e) => e.date >= du && e.date <= au)
     .map((e) => ({ e, m: e.lignes.reduce((s, l) => s + l.debit, 0) }))
-    .sort((x, y) => y.m - x.m).slice(0, 40)
+    .sort((x, y) => y.m - x.m).slice(0, court ? 12 : 40)
     .map(({ e, m }) => `${e.date} ${e.piece || ''} « ${e.libelle} » ${chf(m)} : ${e.lignes.map((l) => `${l.compte} ${l.debit ? 'D' : 'C'} ${chf(l.debit || l.credit)}`).join(', ')}`)
   const fiches = state.fichesSalaire.filter((f) => f.statut === 'valide' && f.periode >= du.slice(0, 7) && f.periode <= au.slice(0, 7))
   return `ENTREPRISE : ${E.nom}, ${E.localite}. TVA : ${state.parametres.tva.assujetti ? `assujetti, méthode ${state.parametres.tva.methode}` : 'non assujetti'}. Monnaie CHF.
@@ -423,7 +459,7 @@ PLUS GROSSES ÉCRITURES DE LA PÉRIODE :
 ${grosses.join('\n')}
 
 CONTRÔLES AUTOMATIQUES DÉJÀ DÉTECTÉS :
-${controler(du, au).map((c) => `[${c.gravite}] ${c.titre} — ${c.detail}`).join('\n') || 'aucun'}`
+${controler(du, au).map((c) => `[${c.gravite}] ${c.titre} — ${c.detail}`).join('\n') || 'aucun'}${memoireIA({ court })}`
 }
 
 const SYSTEME_CONTROLE = `Tu es un expert-comptable suisse (fiduciaire) qui révise la comptabilité d'une PME tenue selon le plan comptable PME suisse et le Code des obligations.

@@ -36,6 +36,8 @@ struct Appel {
     id: u64,
     outil: String,
     args: serde_json::Value,
+    // « local » (IA locale de Kywe) ou « en_ligne » ; vide avec un ancien Kywe
+    source: String,
 }
 
 // Réponse de l'interface à un appel (résultat JSON sous forme de texte).
@@ -50,6 +52,19 @@ fn jeton() -> Result<String, String> {
     let mut octets = [0u8; 32];
     getrandom::getrandom(&mut octets).map_err(|e| e.to_string())?;
     Ok(octets.iter().map(|o| format!("{o:02x}")).collect())
+}
+
+// Fichier lisible par l'utilisateur seulement (il contient le jeton).
+fn ecrire_prive(chemin: &std::path::Path, contenu: &str) -> std::io::Result<()> {
+    let _ = std::fs::remove_file(chemin);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(chemin)?.write_all(contenu.as_bytes())
 }
 
 pub fn demarrer(app: &AppHandle, pont: Arc<Pont>) {
@@ -84,7 +99,7 @@ pub fn demarrer(app: &AppHandle, pont: Arc<Pont>) {
                 "jeton": jeton,
                 "pid": std::process::id(),
             });
-            if let Err(e) = std::fs::write(dossier.join(FICHIER), contenu.to_string()) {
+            if let Err(e) = ecrire_prive(&dossier.join(FICHIER), &contenu.to_string()) {
                 eprintln!("Pont Kywe : écriture de {FICHIER} impossible : {e}");
                 return;
             }
@@ -199,11 +214,13 @@ fn traiter(mut flux: TcpStream, app: &AppHandle, pont: &Pont, jeton: &str) -> st
     }
     let args = demande.get("args").cloned().unwrap_or(serde_json::json!({}));
 
+    let source = demande.get("source").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
     // Transmission à l'interface, puis attente de sa réponse.
     let id = pont.suivant.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = channel();
     pont.attentes.lock().unwrap().insert(id, tx);
-    if app.emit("kywe-appel", Appel { id, outil, args }).is_err() {
+    if app.emit("kywe-appel", Appel { id, outil, args, source }).is_err() {
         pont.attentes.lock().unwrap().remove(&id);
         return erreur(&mut flux, 500, "Fish n'a pas pu transmettre la demande.");
     }

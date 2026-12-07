@@ -15,6 +15,8 @@ const { lireCamt } = await import(src + 'lib/camt.js')
 const K = await import(src + 'lib/controle.js')
 const A = await import(src + 'lib/assistant.js')
 const E = await import(src + 'lib/envoi.js')
+const X = await import(src + 'lib/exercices.js')
+const I = await import(src + 'lib/ia.js')
 const { etatParDefaut } = await import(src + 'lib/defaults.js')
 
 let ok = 0, ko = 0
@@ -32,6 +34,60 @@ const scenario = (titre, f) => async () => {
 }
 
 const scenarios = [
+  scenario('Années précédentes : import, contrôle, mémoire, aucune écriture', async () => {
+    const csv = 'Comptes 2025;;\nCompte;Libellé;Solde\n1020;Banque;12\'500.00\n1109;Ducroire;-500.00\n2000;Créanciers;-2\'000.00\n2800;Capital;-5\'000.00\n3200;Ventes;-30\'000.00\n6000;Loyer;25\'000.00\n;Total;0.00\n'
+    const r = await X.lireComptesAnnuels('balance.csv', new TextEncoder().encode(csv))
+    const e = r.exercices[0], t = X.totauxExercice(e)
+    eq('lu sans IA, résultat ajouté au passif', [e.fin, t.actifs, t.passifs, t.resultat, t.problemes], ['2025-12-31', 12000, 12000, 5000, []])
+    X.enregistrerExercice(e)
+    X.enregistrerExercice(X.nouvelExercice(2025, { lignes: [{ id: 'a', section: 'produit', numero: '3200', nom: 'Ventes', montant: 31000 }, { id: 'b', section: 'charge', numero: '6000', nom: 'Loyer', montant: 26000 }] }))
+    eq('résultat remplacé, bilan gardé', [S.state.exercicesAnterieurs.length, X.totauxExercice(S.state.exercicesAnterieurs[0]).actifs, X.totauxExercice(S.state.exercicesAnterieurs[0]).produits], [1, 12000, 31000])
+    eq('écart signalé', X.totauxExercice(X.nouvelExercice(2024, { resultatAnnonce: 9, lignes: [{ section: 'actif', nom: 'x', montant: 10 }, { section: 'produit', nom: 'y', montant: 5 }] })).problemes.length, 2)
+    S.state.ia.memoire = 'Leasing jusqu\'en 2027'
+    const resume = K.resumeComptable('2026-01-01', '2026-12-31')
+    eq('l\'IA s\'en souvient', [resume.includes('6000 Loyer 26\'000.00'), resume.includes('Leasing')], [true, true])
+    eq('Kywe local', X.comptesPourKywe('loyer').comptes, [{ nom: '6000 Loyer', montants: { 2025: 26000 } }])
+    eq('aucune écriture', C.journal.value.length, 0)
+    const texte = "Bilan au 31 décembre\n2025   2024\n1020   Banque 2   48'310.45   800.00\n1109   Ducroire   -10.45   0.00\nTotal actifs   48'300.00   800.00\n2000   Créanciers   300.00   900.00\nBénéfice de l'exercice   48'000.00   -100.00\n2025   2024\n3200   Ventes   50'000.00   1'900.00\n6000   Loyer   2'000.00   2'000.00"
+    const ex = X.exercicesDepuisTexte(texte)
+    eq('PDF lu exactement, deux ans', ex.map((e) => [e.fin, X.totauxExercice(e).actifs, X.totauxExercice(e).resultat, X.totauxExercice(e).problemes]), [['2025-12-31', 48300, 48000, []], ['2024-12-31', 800, -100, []]])
+    eq('colonne manquante : laissé à l\'IA', X.exercicesDepuisTexte(texte.replace('   0.00', '')), [])
+    const faux = { montantTTC: 140000, confiance: 'haute', remarques: '', tva: [] }
+    K.verifierMontants(faux, 'Total 62\'000.00')
+    const juste = { montantTTC: 62000, confiance: 'haute', remarques: '', tva: [] }
+    K.verifierMontants(juste, 'Total 62\'000.00')
+    const four = S.creerContact({ type: 'fournisseur', societe: 'Papeterie SA' })
+    S.enregistrerAchat(S.creerAchat({ contactId: four.id, date: '2026-01-05', lignes: [{ id: 'l', libelle: 'x', montant: 10, compte: '6500', codeTva: '' }] }))
+    eq('compte habituel', [K.compteHabituel('papeterie sa'), K.compteHabituel('Autre')], ['6500', ''])
+    eq('montant inventé repéré', [faux.confiance, juste.confiance], ['basse', 'haute'])
+    eq('TVA : base HT corrigée, TTC gardée', K.corrigerBasesTva([{ taux: 8.1, base: 231.25, montant: 18.73 }, { taux: 8.1, base: 249.98, montant: 18.73 }]).map((t) => t.base), [249.98, 249.98])
+  }),
+  scenario('Mode confidentiel : IA locale seulement, aucun appel réseau', async () => {
+    const vrai = window.__TAURI_INTERNALS__.invoke, fetchVrai = globalThis.fetch
+    const appels = []; let reseau = 0
+    globalThis.fetch = async () => { reseau++; throw new Error('réseau') }
+    window.__TAURI_INTERNALS__.invoke = async (cmd, a) => {
+      if (cmd !== 'ia_locale') return [...new TextEncoder().encode('sk-ant-fausse')]
+      appels.push(a.route)
+      return a.route === 'texte' ? { texte: 'TICKET 12.50' } : { json: { ok: a.corps.texte?.includes('TICKET 12.50') }, texte: 'bonjour' }
+    }
+    eq('document', await I.demanderJSON({ systeme: 's', schema: {}, contenu: [I.blocPiece(new Uint8Array([1]), 'application/pdf')] }), { ok: true })
+    eq('discussion', await I.discuter({ systeme: 's', historique: [{ role: 'user', content: 'q' }] }), 'bonjour')
+    let refus = ''; try { await I.testerCle() } catch (e) { refus = e.message }
+    window.__TAURI_INTERNALS__.invoke = async (cmd) => { if (cmd === 'ia_locale') throw 'Kywe fermé'; return [] }
+    let ferme = ''; try { await I.discuter({ systeme: 's', historique: [{ role: 'user', content: 'q' }] }) } catch (e) { ferme = e.message }
+    // Claude choisi : l'appel part vers Anthropic, plus vers Kywe
+    const avant = reseau, urls = []
+    S.state.ia.confidentiel = false
+    globalThis.fetch = async (u) => { urls.push(new URL(u.url || u).host); return new Response('{"type":"error","error":{"type":"authentication_error","message":"x"}}', { status: 401, headers: { 'content-type': 'application/json' } }) }
+    window.__TAURI_INTERNALS__.invoke = async () => [...new TextEncoder().encode('sk-ant-fausse')]
+    await I.enregistrerCle('sk-ant-fausse')
+    let claude = ''; try { await I.demanderJSON({ systeme: 's', schema: {}, contenu: [{ type: 'text', text: 'q' }] }) } catch (e) { claude = e.message }
+    eq('Claude utilisable', [urls, /Clé API refusée/.test(claude)], [['api.anthropic.com'], true])
+    reseau = avant
+    window.__TAURI_INTERNALS__.invoke = vrai; globalThis.fetch = fetchVrai
+    eq('rien en ligne, même si Kywe est fermé', [appels, /bloquée/.test(refus), ferme, reseau], [['texte', 'generer', 'generer'], true, 'Kywe fermé', 0])
+  }),
   scenario('Envoi par e-mail : texte, contrôles et suivi', async () => {
     const st = S.state
     st.entreprise.nom = 'Atelier Test'

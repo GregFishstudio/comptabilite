@@ -193,7 +193,10 @@ export function etatParDefaut() {
     mail: { hote: '', port: 993, utilisateur: '', dossiers: ['INBOX'], depuis: '', actif: true, toutesPiecesJointes: false, chercherManquants: true,
       smtpHote: '', smtpPort: '', expediteur: '', envoiCopie: true, // envoi des documents ; serveur vide = déduit du serveur IMAP
       curseurs: {}, libelles: {}, dernierReleve: '', recherches: {} },
-    ia: { dossier: '', dernierScan: '', auto: true, rapprochementIA: true, revision: true, propositions: [], dernierRapport: null,
+    // Bilans et comptes de résultat des années précédentes (mémoire : aucune écriture)
+    exercicesAnterieurs: [],
+    // confidentiel : IA locale de Kywe uniquement, rien n'est envoyé à Claude ni à Kywe en ligne ; memoire : ce que l'IA doit retenir
+    ia: { confidentiel: true, kyweEnLigne: false, memoire: '', dossier: '', dernierScan: '', auto: true, rapprochementIA: true, revision: true, propositions: [], dernierRapport: null,
       modeles: { lecture: 'claude-opus-5-5', banque: 'claude-opus-5-5', revision: 'claude-opus-5-5', assistant: 'claude-opus-5-5' }, consommation: {} },
     codesTva: JSON.parse(JSON.stringify(CODES_TVA)),
     comptes: JSON.parse(JSON.stringify(PLAN_COMPTABLE)),

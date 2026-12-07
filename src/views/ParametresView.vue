@@ -611,13 +611,13 @@ const ouvrirDossierDonnees = async () => ouvrirFichier(await appLocalDataDir())
           <p class="hint" style="margin:6px 0 0 22px">Pointage arrivée / départ, feuilles de temps, absences, soldes d'heures et de vacances.</p>
           <hr class="sep" />
           <label class="check"><input type="checkbox" v-model="state.modules.ia" /> <strong>IA</strong></label>
-          <p class="hint" style="margin:6px 0 0 22px">Lecture des tickets et factures (PDF, photos), contrôle et révision de la comptabilité, aide au bouclement, questions. Nécessite une clé API Anthropic.</p>
+          <p class="hint" style="margin:6px 0 0 22px">Lecture des tickets et factures (PDF, photos), contrôle et révision de la comptabilité, aide au bouclement, questions. Avec l'IA locale de Kywe (confidentiel) ou Claude (clé API Anthropic).</p>
           <hr class="sep" />
           <label class="check"><input type="checkbox" v-model="state.modules.salaires" /> <strong>Salaires</strong></label>
           <p class="hint" style="margin:6px 0 0 22px">Fiches de salaire (AVS, AC, AANP, IJM, LPP, impôt à la source), PDF, comptabilisation, récapitulatif annuel.</p>
           <hr class="sep" />
           <label class="check"><input type="checkbox" v-model="state.modules.kywe" /> <strong>Connexion à Kywe</strong></label>
-          <p class="hint" style="margin:6px 0 0 22px">L'assistant Kywe (app Windows, sur ce PC) peut chercher vos contacts et documents, et préparer des devis, factures et factures fournisseurs <strong>en brouillon</strong>. Il n'émet rien : la validation reste dans Fish.</p>
+          <p class="hint" style="margin:6px 0 0 22px">L'assistant Kywe (app installée sur ce PC) peut chercher vos contacts et documents, et préparer des devis, factures et factures fournisseurs <strong>en brouillon</strong>. Il n'émet rien : la validation reste dans Fish. Seule l'IA locale de Kywe y a accès, sauf autorisation dans IA › Réglages.</p>
         </div>
       </div>
     </template>

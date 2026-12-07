@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import { state, ui, naviguer, creerEcriture, nomCompte, toast, confirmer } from '../store.js'
 import { journal, mouvements, grandLivre, compteResultat, bilan, typeCompte } from '../lib/compta.js'
 import { chf, dateCH, today, r2, telechargerCSV } from '../lib/format.js'
+import AnneesPrecedentes from '../components/AnneesPrecedentes.vue'
 import CompteSelect from '../components/CompteSelect.vue'
 import TvaSelect from '../components/TvaSelect.vue'
 import Icon from '../components/Icon.vue'
@@ -10,7 +11,7 @@ import Icon from '../components/Icon.vue'
 const onglet = ref(ui.params.onglet || 'journal')
 const du = ref(state.parametres.exercice.debut)
 const au = ref(state.parametres.exercice.fin)
-const ONGLETS = [['journal', 'Journal'], ['grandlivre', 'Grand livre'], ['balance', 'Balance'], ['resultat', 'Compte de résultat'], ['bilan', 'Bilan']]
+const ONGLETS = [['journal', 'Journal'], ['grandlivre', 'Grand livre'], ['balance', 'Balance'], ['resultat', 'Compte de résultat'], ['bilan', 'Bilan'], ['annees', 'Années précédentes']]
 
 const periodes = computed(() => {
   const y = du.value.slice(0, 4)
@@ -130,7 +131,7 @@ const imprimer = () => window.print()
       </div>
       <div class="actions no-print">
         <button class="btn" @click="imprimer"><Icon name="print" :size="14" /> Imprimer</button>
-        <button class="btn" @click="exporter"><Icon name="download" :size="14" /> CSV</button>
+        <button v-if="onglet !== 'annees'" class="btn" @click="exporter"><Icon name="download" :size="14" /> CSV</button>
         <button class="btn btn-primary" @click="onglet = 'journal'; nouvelleSaisie()"><Icon name="plus" :size="14" /> Écriture</button>
       </div>
     </div>
@@ -139,7 +140,9 @@ const imprimer = () => window.print()
       <button v-for="[id, l] in ONGLETS" :key="id" class="tab" :class="{ active: onglet === id }" @click="onglet = id">{{ l }}</button>
     </div>
 
-    <div class="toolbar no-print">
+    <AnneesPrecedentes v-if="onglet === 'annees'" />
+
+    <div v-if="onglet !== 'annees'" class="toolbar no-print">
       <template v-if="onglet !== 'bilan'">
         <input type="date" v-model="du" style="width:150px" /> <span class="muted">→</span>
       </template>

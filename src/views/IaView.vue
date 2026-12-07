@@ -3,7 +3,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { open } from '@tauri-apps/plugin-dialog'
 import { writeFile, mkdir, remove, BaseDirectory } from '@tauri-apps/plugin-fs'
 import { state, ui, toast, confirmer, naviguer, creerEcriture, rapprochementAutomatique } from '../store.js'
-import { chargerCle, enregistrerCle, testerCle, discuter, MODELES, TACHES, PRESETS, coutEstime } from '../lib/ia.js'
+import { chargerCle, enregistrerCle, testerCle, discuter, MODELES, TACHES, PRESETS, coutEstime, etatLocal, ouvrirKywe } from '../lib/ia.js'
 import {
   ajouterPiece, lirePiece, cheminAbsolu, statutPiece, analyserPiece, traiterPiece, doublonsPiece, TYPES_DOCUMENT, ACTIONS,
   controler, analyseIA, checklistBouclement, proposerBouclement, resumeComptable, SYSTEME_QUESTIONS, debitsSansJustificatif,
@@ -23,8 +23,27 @@ import Icon from '../components/Icon.vue'
 
 const onglet = ref(ui.params.onglet || 'traitement')
 const ONGLETS = [['traitement', 'Traitement automatique'], ['pieces', 'Documents'], ['controle', 'Contrôle'], ['bouclement', 'Bouclement'], ['assistant', 'Assistant'], ['reglages', 'Réglages']]
-const cleOk = ref(false)
-onMounted(async () => { cleOk.value = !!(await chargerCle()) })
+const cleClaude = ref(false)
+onMounted(async () => { cleClaude.value = !!(await chargerCle()) })
+// Mode confidentiel : l'IA locale de Kywe, sur ce PC. Son état est relu régulièrement (Kywe ouvert ou non).
+const confidentiel = computed(() => state.ia.confidentiel !== false)
+const iaLocale = ref({ pret: false, ouvert: false, modele: null, erreur: 'Recherche de Kywe…' })
+const relireLocal = async () => { if (confidentiel.value) iaLocale.value = await etatLocal() }
+let minuterie
+onMounted(() => { relireLocal(); minuterie = setInterval(relireLocal, 10000) })
+onUnmounted(() => clearInterval(minuterie))
+const lancerKywe = async () => { try { await ouvrirKywe(); toast('Ouverture de Kywe…'); setTimeout(relireLocal, 5000) } catch (e) { toast(String(e?.message || e), 'erreur') } }
+const choisirMode = async (local) => {
+  if (local === confidentiel.value) return
+  if (!local && !(await confirmer({ titre: 'Utiliser Claude ?', message: 'Les documents à lire et le résumé comptable seront envoyés à Anthropic quand tu lances une analyse ou poses une question. Tu peux revenir à l\'IA locale à tout moment.', bouton: 'Utiliser Claude' }))) return
+  fil.value = [] // la discussion en cours n'est jamais transmise à l'autre IA
+  state.ia.confidentiel = local
+  relireLocal()
+  if (!local && !cleClaude.value) { onglet.value = 'reglages'; toast('Ajoute ta clé API Anthropic pour utiliser Claude.') }
+}
+// Pas de changement d'IA pendant un traitement
+const occupe = computed(() => traitementEnCours.value || enCours.value.size > 0 || analyseEnCours.value || propEnCours.value || reflexion.value)
+const cleOk = computed(() => (confidentiel.value ? iaLocale.value.pret : cleClaude.value))
 
 // ═══ Pièces ═════════════════════════════════════════
 const ETATS = { a_traiter: 'À lire', analyse: 'À traiter', comptabilise: 'Comptabilisé', releve: 'Relevé importé', classe: 'Classé', doublon: 'Doublon', ignore: 'Ignoré' }
@@ -339,8 +358,9 @@ const oublierMail = async () => {
 
 const sauverCle = async () => {
   await enregistrerCle(cle.value)
-  cleOk.value = !!cle.value.trim()
-  if (!cleOk.value) return toast('Clé supprimée.')
+  cleClaude.value = !!cle.value.trim()
+  if (!cleClaude.value) return toast('Clé supprimée.')
+  if (confidentiel.value) return toast('Clé enregistrée. Elle reste inutilisée en mode confidentiel.')
   testEnCours.value = true
   try { await testerCle(); toast('Clé valide, l\'IA est prête.') } catch (e) { toast(e.message, 'erreur') }
   testEnCours.value = false
@@ -350,7 +370,11 @@ const sauverCle = async () => {
 <template>
   <div class="page page-wide">
     <div class="page-head">
-      <div><h1>IA</h1><div class="sub">Pièces justificatives, contrôle de la comptabilité, bouclement et questions — avec Claude</div></div>
+      <div><h1>IA</h1><div class="sub">Pièces justificatives, contrôle de la comptabilité, bouclement et questions — {{ confidentiel ? 'IA locale, sur ce PC' : 'avec Claude, en ligne' }}</div></div>
+      <div class="seg" title="IA utilisée par Fish" style="margin-left:auto; margin-right:10px">
+        <button :class="{ active: confidentiel }" :disabled="occupe" @click="choisirMode(true)">Local</button>
+        <button :class="{ active: !confidentiel }" :disabled="occupe" @click="choisirMode(false)">Claude</button>
+      </div>
       <div class="actions" v-if="onglet === 'pieces'">
         <button class="btn" @click="exporterTrie" :disabled="!pieces.length"><Icon name="folder" :size="14" /> Exporter trié</button>
         <button class="btn" @click="comptabiliserTout" :disabled="!compte('analyse')"><Icon name="check" :size="14" /> Traiter les documents sûrs</button>
@@ -362,7 +386,11 @@ const sauverCle = async () => {
       <button v-for="[id, l] in ONGLETS" :key="id" class="tab" :class="{ active: onglet === id }" @click="onglet = id">{{ l }}</button>
     </div>
 
-    <div v-if="!cleOk && onglet !== 'reglages'" class="notice" style="margin-bottom:14px">
+    <div v-if="confidentiel && !cleOk && onglet !== 'reglages'" class="notice" style="margin-bottom:14px">
+      <strong>Mode confidentiel.</strong> {{ iaLocale.erreur }}
+      <a v-if="!iaLocale.ouvert" href="#" @click.prevent="lancerKywe">Ouvrir Kywe</a> · <a href="#" @click.prevent="choisirMode(false)">Utiliser Claude à la place</a>
+    </div>
+    <div v-else-if="!cleOk && onglet !== 'reglages'" class="notice" style="margin-bottom:14px">
       Les contrôles automatiques et le classement des pièces fonctionnent sans clé. Pour la lecture des pièces, la révision, le bouclement et l'assistant,
       <a href="#" @click.prevent="onglet = 'reglages'">ajoute ta clé API Anthropic</a>.
     </div>
@@ -578,7 +606,7 @@ const sauverCle = async () => {
 
           <div v-if="!sel.extraction" class="panel-body">
             <button class="btn btn-primary" :disabled="!cleOk || enCours.has(sel.id)" @click="analyser(sel)"><Icon name="bolt" :size="14" /> {{ enCours.has(sel.id) ? 'Lecture en cours…' : 'Analyser avec l\'IA' }}</button>
-            <p v-if="!cleOk" class="hint" style="margin-top:8px">Renseigne d'abord ta clé API dans Réglages.</p>
+            <p v-if="!cleOk" class="hint" style="margin-top:8px">{{ confidentiel ? iaLocale.erreur : "Renseigne d'abord ta clé API dans Réglages." }}</p>
           </div>
           <template v-else>
             <div class="panel-body grid g2">
@@ -742,7 +770,27 @@ const sauverCle = async () => {
     <!-- ═══ Réglages ═══ -->
     <template v-if="onglet === 'reglages'">
       <div class="panel" style="max-width:760px">
-        <div class="panel-head"><h2>Clé API Anthropic</h2><span class="tag" :class="cleOk ? 'tag-paye' : 'tag-brouillon'">{{ cleOk ? 'Configurée' : 'Non configurée' }}</span></div>
+        <div class="panel-head"><h2>Confidentialité</h2><span class="tag" :class="confidentiel ? 'tag-paye' : 'tag-ouvert'">{{ confidentiel ? 'Confidentiel' : 'En ligne' }}</span></div>
+        <div class="panel-body">
+          <label class="check"><input type="radio" :checked="confidentiel" :disabled="occupe" @click.prevent="choisirMode(true)" /> <strong>Mode confidentiel : IA locale de Kywe</strong></label>
+          <p class="hint" style="margin:4px 0 10px 22px">Tout est calculé sur ce PC, même sans réseau. Rien n'est envoyé à Claude, et Kywe en ligne n'a pas accès à Fish. Plus lent et moins précis que Claude : relis bien les propositions.</p>
+          <label class="check"><input type="radio" :checked="!confidentiel" :disabled="occupe" @click.prevent="choisirMode(false)" /> <strong>IA en ligne : Claude</strong></label>
+          <p class="hint" style="margin:4px 0 0 22px">Plus précis. Les documents et le résumé comptable sont envoyés à Anthropic quand tu t'en sers.</p>
+          <label v-if="!confidentiel" class="check" style="margin:10px 0 0 22px"><input type="checkbox" v-model="state.ia.kyweEnLigne" /> Autoriser aussi Kywe en ligne <span class="muted small">(il reçoit tes contacts et factures récentes à chaque message)</span></label>
+          <template v-if="confidentiel">
+            <hr class="sep" />
+            <div style="display:flex; gap:10px; align-items:center">
+              <span class="tag" :class="iaLocale.pret ? 'tag-paye' : 'tag-brouillon'">{{ iaLocale.pret ? 'IA locale prête' : 'Pas prête' }}</span>
+              <span class="small">{{ iaLocale.pret ? iaLocale.modele : iaLocale.erreur }}</span>
+              <button v-if="!iaLocale.ouvert" class="btn btn-sm" @click="lancerKywe">Ouvrir Kywe</button>
+            </div>
+          </template>
+          <p class="hint" style="margin-top:10px">Ce réglage ne concerne que l'IA. La boîte mail, l'envoi de factures, Bexio, WooCommerce et les cours des métaux utilisent toujours internet quand tu t'en sers.</p>
+        </div>
+      </div>
+
+      <div class="panel" style="max-width:760px">
+        <div class="panel-head"><h2>Clé API Anthropic</h2><span class="tag" :class="cleClaude ? 'tag-paye' : 'tag-brouillon'">{{ confidentiel ? 'Inutilisée (mode confidentiel)' : cleClaude ? 'Configurée' : 'Non configurée' }}</span></div>
         <div class="panel-body">
           <div style="display:flex; gap:8px">
             <input type="password" v-model.trim="cle" placeholder="sk-ant-…" autocomplete="off" class="mono" />
@@ -754,7 +802,7 @@ const sauverCle = async () => {
           </p>
           <hr class="sep" />
           <p class="hint">
-            Les pièces et le résumé comptable sont envoyés à l'API d'Anthropic pour l'analyse ;
+            En mode IA en ligne, les pièces et le résumé comptable sont envoyés à l'API d'Anthropic pour l'analyse ;
             les données ne quittent ton poste qu'au moment où tu lances une analyse ou poses une question.
             L'IA propose, tu valides : rien n'est comptabilisé sans ton accord.
           </p>

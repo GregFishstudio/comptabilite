@@ -17,7 +17,7 @@ Directement sur Ubuntu / Pop!_OS 22.04+ (sans Docker) :
 ```
 sudo apt install libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config
 npx tauri build --bundles deb
-sudo apt install ./src-tauri/target/release/bundle/deb/Fish-Compta_0.2.0_amd64.deb
+sudo apt install ./src-tauri/target/release/bundle/deb/Fish-Compta_0.3.0_amd64.deb
 ```
 
 Ou compilée dans Docker (Ubuntu 22.04), depuis Windows, Linux ou Mac, avec Docker démarré :
@@ -26,9 +26,9 @@ Ou compilée dans Docker (Ubuntu 22.04), depuis Windows, Linux ou Mac, avec Dock
 npm run build:linux    # → dist-linux/ : .deb, .rpm, .AppImage
 ```
 
-- `.deb` (Ubuntu, Debian, Mint) : `sudo apt install ./Fish-Compta_0.2.0_amd64.deb`
-- `.rpm` (Fedora, openSUSE) : `sudo dnf install ./Fish-Compta-0.2.0-1.x86_64.rpm`
-- `.AppImage` (toutes distributions) : `chmod +x Fish-Compta_0.2.0_amd64.AppImage` puis lancer
+- `.deb` (Ubuntu, Debian, Mint) : `sudo apt install ./Fish-Compta_0.3.0_amd64.deb`
+- `.rpm` (Fedora, openSUSE) : `sudo dnf install ./Fish-Compta-0.3.0-1.x86_64.rpm`
+- `.AppImage` (toutes distributions) : `chmod +x Fish-Compta_0.3.0_amd64.AppImage` puis lancer
 
 Données sous Linux : `~/.local/share/com.fishstudio.colayco/`. La première compilation prend ~15 min, les suivantes quelques minutes (cache Docker).
 
@@ -64,6 +64,13 @@ npm run test:logique   # écritures équilibrées, TVA effective et TDFN, QR-fac
 Validation automatique seulement si la correspondance est sûre :
 référence QR/RF identique **ou** numéro de facture dans le texte, **et** montant exact ; ou règle d'affectation.
 Sinon, des suggestions sont proposées (référence, numéro, montant, nom). Un mouvement peut être réparti sur plusieurs pièces/comptes, avec écart soldé (frais, escompte).
+
+## Mode confidentiel et années précédentes
+
+- **Mode confidentiel** (actif par défaut, IA › Réglages) : les documents, les questions et la révision passent par l'IA locale de l'app Kywe (2.7 ou plus récent) installée sur le même PC, même sans réseau. Rien n'est envoyé à Claude, et Kywe en ligne n'a pas accès à Fish. Il n'y a jamais de bascule automatique vers l'IA en ligne.
+- **Claude** : le bouton Local / Claude en haut de la page IA change d'IA quand tu veux (clé API Anthropic nécessaire). Kywe en ligne reste bloqué, sauf si tu l'autorises dans les réglages.
+- L'IA locale est moins précise : chaque montant lu est recherché dans le texte du document, et seules les factures d'un fournisseur déjà connu peuvent être traitées sans relecture.
+- **Années précédentes** (Comptabilité › Années précédentes) : import des bilans et comptes de résultat (PDF, photo, Excel, CSV), comparaison, et mémoire pour l'IA. Aucune écriture n'est créée.
 
 ## Passer de Bexio à Fish
 

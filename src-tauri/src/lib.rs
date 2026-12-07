@@ -1,4 +1,5 @@
 mod envoi;
+mod ia_locale;
 mod kywe;
 mod mail;
 
@@ -209,6 +210,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             ouvrir_fichier,
             woo_request,
+            ia_locale::ia_locale,
+            ia_locale::ouvrir_kywe,
             envoi::mail_envoyer,
             envoi::mail_tester_envoi,
             mail::mail_dossiers,

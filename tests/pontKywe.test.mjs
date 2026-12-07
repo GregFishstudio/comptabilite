@@ -16,7 +16,7 @@ const eq = (nom, obtenu, attendu) => {
   p ? ok++ : ko++
   if (!p) console.log(`ÉCHEC ${nom}\n   obtenu  ${JSON.stringify(obtenu)}\n   attendu ${JSON.stringify(attendu)}`)
 }
-const appel = (outil, args) => P.executer(outil, args)
+const appel = (outil, args, source = 'local') => P.executer(outil, args, source)
 const neuf = () => {
   S.restaurer(etatParDefaut())
   S.ui.pret = true
@@ -77,6 +77,15 @@ eq('achat sans écriture', C.journal.value.length, 0)
 // État / aperçu
 r = await appel('apercu', {})
 eq('aperçu', [r.ok, r.resultat.listeContacts.length > 0, r.resultat.tva.assujetti], [true, true, true])
+
+// Mode confidentiel (par défaut) : Kywe en ligne et anciens Kywe refusés, IA locale acceptée
+for (const s of ['en_ligne', '']) eq(`confidentiel refuse « ${s} »`, (await appel('apercu', {}, s)).ok, false)
+eq('confidentiel accepte local', (await appel('apercu', {}, 'local')).ok, true)
+S.state.ia.confidentiel = false
+eq('Claude choisi : Kywe en ligne reste bloqué', (await appel('apercu', {}, 'en_ligne')).ok, false)
+S.state.ia.kyweEnLigne = true
+eq('en ligne autorisé, sauf les comptes', [(await appel('apercu', {}, 'en_ligne')).ok, (await appel('comptes', {}, 'en_ligne')).ok, (await appel('comptes', {}, 'local')).ok], [true, false, true])
+S.state.ia.confidentiel = true
 
 // Module désactivé, app pas prête
 S.state.modules.kywe = false

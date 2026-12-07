@@ -9,6 +9,8 @@ import {
   state, ui, calculs, contactsIdx, documentsIdx, estOuvert, contactDe, toast, naviguer,
   creerDocument, convertirEnFacture, creerAchat, creerContact, nouvelleLigne,
 } from '../store.js'
+import { comptesPourKywe } from './exercices.js'
+import { modeConfidentiel } from './ia.js'
 import { r2, today, addDays, uid, nomContact } from './format.js'
 
 const TYPES_DOC = ['devis', 'facture']
@@ -300,13 +302,19 @@ const OUTILS = {
   lister_documents: listerDocuments,
   lire_document: lireDocument,
   creer_achat: creerAchatKywe,
+  comptes: (a) => comptesPourKywe(txt(a.recherche, 60)),
   ouvrir,
 }
+// Bilans et résultats : jamais pour Kywe en ligne, même hors mode confidentiel.
+const LOCAL_SEULEMENT = new Set(['comptes'])
 
-async function executer(outil, args) {
+async function executer(outil, args, source = '') {
   if (!ui.pret) return { ok: false, erreur: 'Fish est en cours de démarrage, réessayez dans un instant.' }
   if (state.modules?.kywe === false) return { ok: false, erreur: 'La connexion à Kywe est désactivée dans Fish (Paramètres › Modules).' }
   if (ui.erreurSauvegarde) return { ok: false, erreur: 'Fish ne peut pas enregistrer ses données pour le moment : ' + ui.erreurSauvegarde }
+  if (source !== 'local' && (modeConfidentiel() || !state.ia.kyweEnLigne || LOCAL_SEULEMENT.has(outil))) {
+    return { ok: false, erreur: 'Accès réservé à l\'IA locale de Kywe (2.7 ou plus récent). Pour autoriser Kywe en ligne : Fish › IA › Réglages.' }
+  }
   const fn = OUTILS[outil]
   if (!fn) return { ok: false, erreur: `Outil inconnu : ${outil}.` }
   try {
@@ -322,7 +330,7 @@ export async function demarrerPontKywe() {
   if (demarre || !window.__TAURI_INTERNALS__) return
   demarre = true
   await listen('kywe-appel', async ({ payload }) => {
-    const res = await executer(payload.outil, payload.args)
+    const res = await executer(payload.outil, payload.args, payload.source)
     await invoke('kywe_reponse', { id: payload.id, resultat: JSON.stringify(res) }).catch((e) => console.error('Pont Kywe :', e))
   })
 }
